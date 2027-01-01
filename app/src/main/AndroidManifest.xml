@@ -10,6 +10,7 @@
 
     <application
         android:allowBackup="false"
+        android:testOnly="true"
         android:label="ForcedProxy"
         android:theme="@style/Theme.MaterialComponents.DayNight.DarkActionBar">
 
