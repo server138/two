@@ -19,30 +19,24 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Gradle
+      - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Find and Build Android Project
         run: |
           GRADLEW_PATH=$(find . -name "gradlew" | head -n 1)
           if [ -n "$GRADLEW_PATH" ]; then
             DIR=$(dirname "$GRADLEW_PATH")
-            echo "Found gradlew in $DIR"
             cd "$DIR"
             chmod +x gradlew
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug --stacktrace
           else
             GRADLE_FILE=$(find . -name "build.gradle*" | head -n 1)
-            if [ -n "$GRADLE_FILE" ]; then
-              DIR=$(dirname "$GRADLE_FILE")
-              echo "No gradlew found, using system gradle in $DIR"
-              cd "$DIR"
-              gradle assembleDebug
-            else
-              echo "Error: 안드로이드 프로젝트(build.gradle)를 찾을 수 없습니다."
-              ls -la
-              exit 1
-            fi
+            DIR=$(dirname "$GRADLE_FILE")
+            cd "$DIR"
+            gradle assembleDebug --stacktrace
           fi
 
       - name: Upload APK
