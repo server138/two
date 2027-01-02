@@ -4,7 +4,9 @@ import android.app.AlertDialog
 import android.content.pm.ApplicationInfo
 import android.net.VpnService
 import android.os.Bundle
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
@@ -23,9 +25,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var hostInput: EditText
     private lateinit var portInput: EditText
+    private lateinit var searchInput: EditText
+    private lateinit var showAllSystemCheck: CheckBox
     private lateinit var appListContainer: LinearLayout
 
-    private val appCheckBoxes = mutableMapOf<String, CheckBox>()
+    private data class AppEntry(
+        val label: String,
+        val packageName: String,
+        val isLaunchable: Boolean
+    )
+
+    private var allApps: List<AppEntry> = emptyList()
+    private val selectedPackages = mutableSetOf<String>()
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -38,6 +49,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         policyManager = PolicyManager(this)
+        selectedPackages.addAll(policyManager.getExcludedApps())
 
         buildUi()
         settingsLayout.visibility = View.GONE
@@ -99,21 +111,39 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 policyManager.releasePolicies()
                 updateStatusText(false)
-                Toast.makeText(this@MainActivity, "삭제, 초기화, 안전모드 제한이 해제되었습니다.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, "보호 정책 및 관리자 권한이 해제되었습니다.", Toast.LENGTH_SHORT).show()
             }
         }
 
         val listTitle = TextView(this).apply {
             text = "\n[프록시 예외 앱 선택]"
             textSize = 16f
-            setPadding(0, 24, 0, 12)
+            setPadding(0, 24, 0, 8)
+        }
+
+        searchInput = EditText(this).apply {
+            hint = "앱 이름 또는 패키지명 검색 (예: 메시지, samsung)"
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    renderAppList()
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+
+        showAllSystemCheck = CheckBox(this).apply {
+            text = "백그라운드 시스템 서비스까지 모두 표시"
+            isChecked = false
+            setOnCheckedChangeListener { _, _ -> renderAppList() }
         }
 
         appListContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
 
-        loadInstalledApps()
+        cacheInstalledApps()
+        renderAppList()
 
         settingsLayout.addView(statusText)
         settingsLayout.addView(hostInput)
@@ -122,25 +152,56 @@ class MainActivity : AppCompatActivity() {
         settingsLayout.addView(changePinBtn)
         settingsLayout.addView(releaseBtn)
         settingsLayout.addView(listTitle)
+        settingsLayout.addView(searchInput)
+        settingsLayout.addView(showAllSystemCheck)
         settingsLayout.addView(appListContainer)
 
         root.addView(settingsLayout)
         setContentView(root)
     }
 
-    private fun loadInstalledApps() {
+    private fun cacheInstalledApps() {
         val pm = packageManager
-        val savedExcluded = policyManager.getExcludedApps()
-        val apps = pm.getInstalledApplications(0)
-            .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && it.packageName != packageName }
-            .sortedBy { pm.getApplicationLabel(it).toString() }
-
-        for (app in apps) {
-            val checkBox = CheckBox(this).apply {
-                text = "${pm.getApplicationLabel(app)} (${app.packageName})"
-                isChecked = savedExcluded.contains(app.packageName)
+        allApps = pm.getInstalledApplications(0)
+            .filter { it.packageName != packageName }
+            .map { info ->
+                val isUserApp = (info.flags and ApplicationInfo.FLAG_SYSTEM) == 0
+                val hasLauncher = pm.getLaunchIntentForPackage(info.packageName) != null
+                AppEntry(
+                    label = pm.getApplicationLabel(info).toString(),
+                    packageName = info.packageName,
+                    isLaunchable = isUserApp || hasLauncher
+                )
             }
-            appCheckBoxes[app.packageName] = checkBox
+            .sortedWith(compareBy({ !selectedPackages.contains(it.packageName) }, { it.label }))
+    }
+
+    private fun renderAppList() {
+        appListContainer.removeAllViews()
+        val query = searchInput.text.toString().trim().lowercase()
+        val includeBackgroundSystem = showAllSystemCheck.isChecked
+
+        val filtered = allApps.filter { app ->
+            val typeMatch = includeBackgroundSystem || app.isLaunchable || selectedPackages.contains(app.packageName)
+            val queryMatch = query.isEmpty() ||
+                app.label.lowercase().contains(query) ||
+                app.packageName.lowercase().contains(query)
+            typeMatch && queryMatch
+        }
+
+        for (app in filtered) {
+            val checkBox = CheckBox(this).apply {
+                text = "${app.label}\n(${app.packageName})"
+                setPadding(0, 12, 0, 12)
+                isChecked = selectedPackages.contains(app.packageName)
+                setOnCheckedChangeListener { _, isChecked ->
+                    if (isChecked) {
+                        selectedPackages.add(app.packageName)
+                    } else {
+                        selectedPackages.remove(app.packageName)
+                    }
+                }
+            }
             appListContainer.addView(checkBox)
         }
     }
@@ -154,8 +215,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val excluded = appCheckBoxes.filterValues { it.isChecked }.keys
-        policyManager.saveProxyConfig(host, port, excluded)
+        policyManager.saveProxyConfig(host, port, selectedPackages.toSet())
 
         val vpnIntent = VpnService.prepare(this)
         if (vpnIntent != null) {
