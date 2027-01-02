@@ -4,5 +4,5 @@
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
     android:canRetrieveWindowContent="true"
-    android:description="@string/accessibility_service_desc"
+    android:description="관리자 정책에 따라 앱 내 인앱 브라우저(WebView) 실행을 감지하고 차단합니다."
     android:notificationTimeout="150" />
