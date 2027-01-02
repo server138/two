@@ -1,9 +1,11 @@
 package com.example.forcedproxy
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.VpnService
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -25,6 +27,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var hostInput: EditText
     private lateinit var portInput: EditText
+    private lateinit var blockInAppCheck: CheckBox
+    private lateinit var blockOnlyExcludedCheck: CheckBox
     private lateinit var searchInput: EditText
     private lateinit var showAllSystemCheck: CheckBox
     private lateinit var appListContainer: LinearLayout
@@ -41,9 +45,7 @@ class MainActivity : AppCompatActivity() {
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        policyManager.enforcePolicies()
-        updateStatusText(true)
-        Toast.makeText(this, "프록시 및 기기 보호 정책이 적용되었습니다.", Toast.LENGTH_SHORT).show()
+        applyPoliciesAndCheckAccessibility()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +98,22 @@ class MainActivity : AppCompatActivity() {
             setText(policyManager.getProxyPort().toString())
         }
 
+        blockInAppCheck = CheckBox(this).apply {
+            text = "인앱 브라우저 차단 (WebView / Custom Tab 차단)"
+            isChecked = policyManager.isInAppBrowserBlocked()
+            setPadding(0, 16, 0, 8)
+            setOnCheckedChangeListener { _, isChecked ->
+                blockOnlyExcludedCheck.isEnabled = isChecked
+            }
+        }
+
+        blockOnlyExcludedCheck = CheckBox(this).apply {
+            text = "└ 프록시 예외 앱에서만 인앱 브라우저 차단 (일반 앱 로그인 유지)"
+            isChecked = policyManager.isBlockOnlyExcludedApps()
+            isEnabled = blockInAppCheck.isChecked
+            setPadding(24, 0, 0, 16)
+        }
+
         val saveBtn = Button(this).apply {
             text = "프록시 및 보호 정책 강제 적용"
             setOnClickListener { saveAndApply() }
@@ -111,7 +129,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 policyManager.releasePolicies()
                 updateStatusText(false)
-                Toast.makeText(this@MainActivity, "보호 정책 및 관리자 권한이 해제되었습니다.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@MainActivity,
+                    "보호 정책 및 관리자 권한이 해제되었습니다.",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
 
@@ -148,6 +170,8 @@ class MainActivity : AppCompatActivity() {
         settingsLayout.addView(statusText)
         settingsLayout.addView(hostInput)
         settingsLayout.addView(portInput)
+        settingsLayout.addView(blockInAppCheck)
+        settingsLayout.addView(blockOnlyExcludedCheck)
         settingsLayout.addView(saveBtn)
         settingsLayout.addView(changePinBtn)
         settingsLayout.addView(releaseBtn)
@@ -205,7 +229,6 @@ class MainActivity : AppCompatActivity() {
             appListContainer.addView(checkBox)
         }
     }
-
     private fun saveAndApply() {
         val host = hostInput.text.toString().trim()
         val port = portInput.text.toString().toIntOrNull() ?: 0
@@ -216,13 +239,31 @@ class MainActivity : AppCompatActivity() {
         }
 
         policyManager.saveProxyConfig(host, port, selectedPackages.toSet())
+        policyManager.setInAppBrowserBlocked(
+            blockInAppCheck.isChecked,
+            blockOnlyExcludedCheck.isChecked
+        )
 
         val vpnIntent = VpnService.prepare(this)
         if (vpnIntent != null) {
             vpnPermissionLauncher.launch(vpnIntent)
         } else {
-            policyManager.enforcePolicies()
-            updateStatusText(true)
+            applyPoliciesAndCheckAccessibility()
+        }
+    }
+
+    private fun applyPoliciesAndCheckAccessibility() {
+        policyManager.enforcePolicies()
+        updateStatusText(true)
+
+        if (blockInAppCheck.isChecked && !policyManager.isAccessibilityServiceEnabled()) {
+            Toast.makeText(
+                this,
+                "접근성 설정에서 ForcedProxy 서비스를 켜주세요.",
+                Toast.LENGTH_LONG
+            ).show()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } else {
             Toast.makeText(this, "설정이 저장되고 강제 적용되었습니다.", Toast.LENGTH_SHORT).show()
         }
     }
